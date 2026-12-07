@@ -18,22 +18,41 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Extract Android source ZIP
+        shell: bash
+        run: |
+          ZIP="Moonshine_S23_Android_Source.zip"
+
+          if [ -f "$ZIP" ]; then
+            echo "Extracting Android source ZIP..."
+            unzip -t "$ZIP"
+            unzip -o "$ZIP"
+          elif [ -f "build.gradle" ]; then
+            echo "Source files already extracted"
+          else
+            echo "::error::Android source ZIP not found"
+            exit 1
+          fi
+
       - name: Check project files
         shell: bash
         run: |
           pwd
-          git ls-files
+          ls -la
 
           for file in \
             build.gradle \
             settings.gradle \
             app/build.gradle \
-            app/src/main/AndroidManifest.xml
+            app/src/main/AndroidManifest.xml \
+            scripts/fetch_model.py
           do
             if [ ! -f "$file" ]; then
               echo "::error::Missing project file: $file"
               exit 1
             fi
+
+            echo "OK: $file"
           done
 
       - uses: actions/setup-java@v4
@@ -78,82 +97,24 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install moonshine-voice==0.1.5
 
-      - name: Download English Medium streaming model
+      - name: Download Moonshine Medium English model
         shell: bash
         run: |
-          python - <<'PY'
-          from pathlib import Path
-          import hashlib
-          import shutil
-
-          from moonshine_voice import get_model_for_language, ModelArch
-
-          print("Downloading Moonshine Medium English model")
-
-          src, arch = get_model_for_language(
-              'en',
-              ModelArch.MEDIUM_STREAMING
-          )
-
-          assert arch == ModelArch.MEDIUM_STREAMING, arch
-
-          src = Path(src)
-          assert src.is_dir(), src
-
-          out = Path.cwd() / 'app/src/main/assets/medium-en'
-
-          if out.exists():
-              shutil.rmtree(out)
-
-          out.parent.mkdir(parents=True, exist_ok=True)
-          shutil.copytree(src, out)
-
-          files = sorted(
-              p for p in out.rglob('*')
-              if p.is_file()
-          )
-
-          assert any(
-              p.suffix in ('.ort', '.onnx')
-              for p in files
-          ), "Model weights not found"
-
-          total = sum(p.stat().st_size for p in files)
-
-          assert total > 50_000_000, "Unexpected model size"
-
-          hash_id = hashlib.sha256()
-
-          for p in files:
-              hash_id.update(
-                  str(p.relative_to(out)).encode()
-              )
-
-              with p.open('rb') as f:
-                  for block in iter(
-                      lambda: f.read(1024 * 1024),
-                      b''
-                  ):
-                      hash_id.update(block)
-
-              print(p.relative_to(out), p.stat().st_size)
-
-          (out / 'bundle-id.txt').write_text(
-              hash_id.hexdigest(),
-              encoding='ascii'
-          )
-
-          print("Model download complete")
-          print("Total bytes:", total)
-          PY
+          python scripts/fetch_model.py
 
       - name: Verify model files
+        shell: bash
         run: |
-          du -sh app/src/main/assets/medium-en
-          find app/src/main/assets/medium-en -type f
-          test -f app/src/main/assets/medium-en/bundle-id.txt
+          MODEL="app/src/main/assets/medium-en"
+
+          test -d "$MODEL"
+          test -f "$MODEL/bundle-id.txt"
+
+          du -sh "$MODEL"
+          find "$MODEL" -type f
 
       - name: Test and build APK
+        shell: bash
         run: |
           gradle --no-daemon \
             --stacktrace \
@@ -161,6 +122,7 @@ jobs:
             :app:assembleDebug
 
       - name: Verify APK
+        shell: bash
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
 
@@ -174,7 +136,8 @@ jobs:
           grep -E 'assets/medium-en/.*\.(ort|onnx)' \
             apk-contents.txt > model-assets.txt
 
-          grep 'assets/medium-en/bundle-id.txt' apk-contents.txt
+          grep 'assets/medium-en/bundle-id.txt' \
+            apk-contents.txt
 
           cp "$APK" Moonshine-S23-v1.0.0-debug.apk
 
