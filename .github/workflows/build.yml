@@ -27,10 +27,29 @@ jobs:
         with:
           python-version: '3.12'
 
-      - uses: android-actions/setup-android@v3
+      - name: Setup Android SDK
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
 
-      - name: Install Android SDK
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+
+          test -x "$SDKMANAGER"
+
+          "$SDKMANAGER" --version
+
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses
+          set -o pipefail
+
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "platform-tools"
 
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -38,17 +57,28 @@ jobs:
 
       - name: Fetch English Medium streaming model
         run: |
+          python -m pip install --upgrade pip
           python -m pip install moonshine-voice==0.1.5
           python scripts/fetch_model.py
 
       - name: Test and build
-        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+        run: |
+          gradle --no-daemon \
+            --stacktrace \
+            :app:testDebugUnitTest \
+            :app:assembleDebug
 
       - name: Verify APK and name artifact
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+
+          test -f "$APK"
+
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" \
+            verify --verbose "$APK"
+
           unzip -l "$APK" | grep -E 'assets/medium-en/.*\.(ort|onnx)' > model-assets.txt
+
           cp "$APK" Moonshine-S23-v1.0.0-debug.apk
 
       - uses: actions/upload-artifact@v4
