@@ -65,6 +65,28 @@ jobs:
           test -s app/src/main/jniLibs/arm64-v8a/libquickmt.so
           file app/src/main/jniLibs/arm64-v8a/libquickmt.so
 
+      - name: Cache Whisper file STT runtime
+        id: filestt-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/src/main/jniLibs/arm64-v8a/libfilestt.so
+            app/src/main/assets/whisper-notices
+          key: filestt-arm64-ndk27-v1-${{ hashFiles('whisper-native/**', 'scripts/build_filestt.sh') }}
+
+      - name: Build Whisper file STT runtime (cache miss only)
+        if: steps.filestt-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" 'ndk;27.2.12479018'
+          export ANDROID_NDK="$ANDROID_HOME/ndk/27.2.12479018"
+          bash scripts/build_filestt.sh
+
+      - name: Check Whisper runtime
+        run: |
+          test -s app/src/main/jniLibs/arm64-v8a/libfilestt.so
+          file app/src/main/jniLibs/arm64-v8a/libfilestt.so
+
       - name: Restore optional stable debug signing key
         env:
           DEBUG_KEYSTORE: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
@@ -94,6 +116,7 @@ jobs:
             echo 'Unexpected model or removed native runtime'; exit 1
           fi
           grep -F "lib/arm64-v8a/libquickmt.so" apk-contents.txt
+          grep -F "lib/arm64-v8a/libfilestt.so" apk-contents.txt
           if grep -E 'libtranscriptllm.*\.so|assets/llm-hexagon/' apk-contents.txt; then
             echo 'Unexpected local LLM runtime'; exit 1
           fi
